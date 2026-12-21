@@ -1,5 +1,42 @@
 @import "tailwindcss";
 
+/* שמירה על כיווניות תקינה לנוסחאות LaTeX בתוך טקסט בעברית */
+.katex {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+.katex-display {
+  direction: ltr;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.5rem 0;
+}
+
+/* אפקט היפוך 3D לכרטיסיות לימוד */
+.perspective {
+  perspective: 1200px;
+}
+
+.transform-style-3d {
+  transform-style: preserve-3d;
+}
+
+.backface-hidden {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.rotate-y-180 {
+  transform: rotateY(180deg);
+}
+
+@media print {
+  body {
+    background: white !important;
+  }
+}
+
 :root {
   --background: #ffffff;
   --foreground: #171717;

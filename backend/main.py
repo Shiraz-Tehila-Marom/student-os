@@ -47,6 +47,11 @@ class SourceCreate(BaseModel):
 class AskRequest(BaseModel):
     question: str
 
+class LinkCreate(BaseModel): # Support saving links and deleting individual tabs
+    title: str
+    course_name: str
+    url: str
+
 @app.get("/")
 def health_check():
     return {"status": "ok", "message": "Student OS Backend is running!"}
@@ -130,6 +135,8 @@ def ask_source(source_id: int, req: AskRequest, db: Session = Depends(get_db)):
     source = db.query(models.Source).filter(models.Source.id == source_id).first()
     if not source:
         raise HTTPException(status_code=404, detail="Source not found")
+    if source.source_type != "pdf":
+        raise HTTPException(status_code=400, detail="פעולה זו זמינה כרגע עבור קבצי PDF בלבד.")
     answer = ai_service.ask_about_pdf(source.file_path_or_url, req.question)
     return {"source_id": source_id, "question": req.question, "answer": answer}
 
@@ -139,6 +146,8 @@ def summarize_source(source_id: int, db: Session = Depends(get_db)):
     source = db.query(models.Source).filter(models.Source.id == source_id).first()
     if not source:
         raise HTTPException(status_code=404, detail="Source not found")
+    if source.source_type != "pdf":
+        raise HTTPException(status_code=400, detail="פעולה זו זמינה כרגע עבור קבצי PDF בלבד.")
     summary = ai_service.summarize_pdf(source.file_path_or_url)
     source.summary = summary
     db.commit()
@@ -150,6 +159,8 @@ def create_flashcards(source_id: int, count: int = 5, db: Session = Depends(get_
     source = db.query(models.Source).filter(models.Source.id == source_id).first()
     if not source:
         raise HTTPException(status_code=404, detail="Source not found")
+    if source.source_type != "pdf":
+        raise HTTPException(status_code=400, detail="פעולה זו זמינה כרגע עבור קבצי PDF בלבד.")
     cards_data = ai_service.generate_flashcards_from_pdf(source.file_path_or_url, count=count)
     saved_cards = []
     for item in cards_data:
@@ -169,3 +180,27 @@ def create_flashcards(source_id: int, count: int = 5, db: Session = Depends(get_
 @app.get("/api/sources/{source_id}/flashcards") # To print the flashcards
 def get_flashcards(source_id: int, db: Session = Depends(get_db)):
     return db.query(models.Flashcard).filter(models.Flashcard.source_id == source_id).all()
+
+@app.post("/api/sources/link")
+def create_link_source(req: LinkCreate, db: Session = Depends(get_db)):
+    if not (req.url.startswith("http://") or req.url.startswith("https://")):
+        raise HTTPException(status_code=400, detail="הקישור חייב להתחיל ב-http:// או https://")
+    source = models.Source(
+        title=req.title,
+        course_name=req.course_name,
+        source_type="link",
+        file_path_or_url=req.url,
+    )
+    db.add(source)
+    db.commit()
+    db.refresh(source)
+    return source
+
+@app.delete("/api/flashcards/{card_id}")
+def delete_flashcard(card_id: int, db: Session = Depends(get_db)):
+    card = db.query(models.Flashcard).filter(models.Flashcard.id == card_id).first()
+    if not card:
+        raise HTTPException(status_code=404, detail="Flashcard not found")
+    db.delete(card)
+    db.commit()
+    return {"message": f"Flashcard {card_id} deleted"}
