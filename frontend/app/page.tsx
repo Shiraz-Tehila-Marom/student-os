@@ -6,12 +6,14 @@ import {
   AlertCircle,
   BookOpen,
   CheckCircle2,
+  Clock,
   ExternalLink,
   FileText,
   GraduationCap,
   Layers,
   Link2,
   Loader2,
+  MessageSquare,
   Plus,
   Search,
   Send,
@@ -30,6 +32,14 @@ interface Source {
   source_type: string;
   file_path_or_url: string;
   summary: string | null;
+}
+
+interface ChatMessage {
+  id: number;
+  source_id: number;
+  question: string;
+  answer: string;
+  created_at: string;
 }
 
 interface StatusMessage {
@@ -62,6 +72,20 @@ function formatApiError(detail: unknown, fallback: string): string {
   return fallback;
 }
 
+function formatTimestamp(isoString: string): string {
+  try {
+    const normalized = isoString.endsWith("Z") ? isoString : `${isoString}Z`;
+    return new Intl.DateTimeFormat("he-IL", {
+      day: "2-digit",
+      month: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(new Date(normalized));
+  } catch {
+    return "";
+  }
+}
+
 export default function Home() {
   const [sources, setSources] = useState<Source[]>([]);
   const [selectedSource, setSelectedSource] = useState<Source | null>(null);
@@ -78,10 +102,11 @@ export default function Home() {
   const [fileInputKey, setFileInputKey] = useState(0);
   const [saving, setSaving] = useState(false);
 
-  // אזור עבודה
+  // אזור עבודה + היסטוריית צ'אט
   const [activeTab, setActiveTab] = useState<"ask" | "summary">("ask");
   const [question, setQuestion] = useState("");
-  const [answer, setAnswer] = useState("");
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [loadingMessages, setLoadingMessages] = useState(false);
   const [loadingAction, setLoadingAction] = useState<string | null>(null);
   const [status, setStatus] = useState<StatusMessage | null>(null);
 
@@ -102,6 +127,35 @@ export default function Home() {
   useEffect(() => {
     fetchSources();
   }, []);
+
+  // טעינת היסטוריית הצ'אט בכל פעם שמחליפים מסמך PDF
+  useEffect(() => {
+    if (!selectedSource?.id || selectedSource.source_type !== "pdf") {
+      setMessages([]);
+      return;
+    }
+
+    let cancelled = false;
+    setLoadingMessages(true);
+
+    fetch(`${API_URL}/api/sources/${selectedSource.id}/messages`)
+      .then((res) => (res.ok ? res.json() : []))
+      .then((data) => {
+        if (!cancelled) {
+          setMessages(Array.isArray(data) ? data : []);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setMessages([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingMessages(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedSource?.id, selectedSource?.source_type]);
 
   const courses = useMemo(() => {
     const unique = Array.from(new Set(sources.map((s) => s.course_name)));
@@ -173,7 +227,6 @@ export default function Home() {
       }
 
       setSelectedSource(matched);
-      setAnswer("");
       setActiveTab("ask");
       setStatus({
         text: matched
@@ -228,26 +281,30 @@ export default function Home() {
 
   const handleDelete = async (id: number) => {
     await fetch(`${API_URL}/api/sources/${id}`, { method: "DELETE" });
-    if (selectedSource?.id === id) setSelectedSource(null);
+    if (selectedSource?.id === id) {
+      setSelectedSource(null);
+      setMessages([]);
+    }
     await fetchSources();
     setStatus({ text: "המקור נמחק.", type: "info" });
   };
 
   const handleAsk = async () => {
     if (!selectedSource?.id || !question.trim()) return;
+    const currentQuestion = question.trim();
     setLoadingAction("ask");
-    setAnswer("");
     setActiveTab("ask");
     setStatus(null);
     try {
       const res = await fetch(`${API_URL}/api/sources/${selectedSource.id}/ask`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question }),
+        body: JSON.stringify({ question: currentQuestion }),
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
-        setAnswer(data.answer);
+        setMessages((prev) => [data as ChatMessage, ...prev]);
+        setQuestion("");
       } else {
         setStatus({
           text: formatApiError(data?.detail, "שגיאה בקבלת תשובה"),
@@ -259,6 +316,20 @@ export default function Home() {
     } finally {
       setLoadingAction(null);
     }
+  };
+
+  const handleDeleteMessage = async (messageId: number) => {
+    await fetch(`${API_URL}/api/messages/${messageId}`, { method: "DELETE" });
+    setMessages((prev) => prev.filter((m) => m.id !== messageId));
+  };
+
+  const handleClearMessages = async () => {
+    if (!selectedSource?.id) return;
+    await fetch(`${API_URL}/api/sources/${selectedSource.id}/messages`, {
+      method: "DELETE",
+    });
+    setMessages([]);
+    setStatus({ text: "היסטוריית השיחה למסמך זה נוקתה.", type: "info" });
   };
 
   const handleSummarize = async () => {
@@ -294,9 +365,10 @@ export default function Home() {
     setLoadingAction("flashcards");
     setStatus({ text: "מייצר 5 כרטיסיות לימוד...", type: "info" });
     try {
-      const res = await fetch(`${API_URL}/api/sources/${selectedSource.id}/flashcards?count=5`, {
-        method: "POST",
-      });
+      const res = await fetch(
+        `${API_URL}/api/sources/${selectedSource.id}/flashcards?count=5`,
+        { method: "POST" }
+      );
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
         setStatus({
@@ -466,9 +538,8 @@ export default function Home() {
                   key={src.id}
                   onClick={() => {
                     setSelectedSource(src);
-                    setAnswer("");
                     setStatus(null);
-                    setActiveTab(src.summary ? "summary" : "ask");
+                    setActiveTab("ask");
                   }}
                   className={`group p-3 rounded-xl border transition cursor-pointer flex items-start gap-3 ${
                     isSelected
@@ -540,7 +611,10 @@ export default function Home() {
               )}
               <span>{status.text}</span>
             </div>
-            <button onClick={() => setStatus(null)} className="cursor-pointer opacity-70 hover:opacity-100">
+            <button
+              onClick={() => setStatus(null)}
+              className="cursor-pointer opacity-70 hover:opacity-100"
+            >
               <X className="w-4 h-4" />
             </button>
           </div>
@@ -651,68 +725,140 @@ export default function Home() {
               </div>
 
               {/* טאבים */}
-              <div className="flex gap-2 border-t border-slate-100 pt-4">
-                <button
-                  onClick={() => setActiveTab("ask")}
-                  className={`px-4 py-2 rounded-xl text-sm font-medium transition cursor-pointer ${
-                    activeTab === "ask"
-                      ? "bg-indigo-600 text-white shadow-sm"
-                      : "text-slate-600 hover:bg-slate-100"
-                  }`}
-                >
-                  שאל את ה-AI
-                </button>
-                <button
-                  onClick={() => setActiveTab("summary")}
-                  className={`px-4 py-2 rounded-xl text-sm font-medium transition cursor-pointer ${
-                    activeTab === "summary"
-                      ? "bg-indigo-600 text-white shadow-sm"
-                      : "text-slate-600 hover:bg-slate-100"
-                  }`}
-                >
-                  סיכום המסמך
-                </button>
+              <div className="flex items-center justify-between border-t border-slate-100 pt-4">
+                <div className="flex gap-2">
+                  <button
+                    onClick={() => setActiveTab("ask")}
+                    className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium transition cursor-pointer ${
+                      activeTab === "ask"
+                        ? "bg-indigo-600 text-white shadow-sm"
+                        : "text-slate-600 hover:bg-slate-100"
+                    }`}
+                  >
+                    <MessageSquare className="w-4 h-4" />
+                    צ'אט AI {messages.length > 0 && `(${messages.length})`}
+                  </button>
+                  <button
+                    onClick={() => setActiveTab("summary")}
+                    className={`px-4 py-2 rounded-xl text-sm font-medium transition cursor-pointer ${
+                      activeTab === "summary"
+                        ? "bg-indigo-600 text-white shadow-sm"
+                        : "text-slate-600 hover:bg-slate-100"
+                    }`}
+                  >
+                    סיכום המסמך
+                  </button>
+                </div>
+
+                {activeTab === "ask" && messages.length > 0 && (
+                  <button
+                    onClick={handleClearMessages}
+                    className="inline-flex items-center gap-1.5 text-xs text-slate-400 hover:text-red-600 transition cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    נקה היסטוריה
+                  </button>
+                )}
               </div>
             </header>
 
             {/* תוכן הטאב הפעיל */}
             {activeTab === "ask" ? (
-              <section className="bg-white border border-slate-200 rounded-3xl p-6 shadow-sm space-y-5">
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    placeholder="למשל: תכתוב לי תשובה פורמלית ומובנת לשאלה 1..."
-                    value={question}
-                    onChange={(e) => setQuestion(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" && !loadingAction) handleAsk();
-                    }}
-                    className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-indigo-600 placeholder:text-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition"
-                  />
-                  <button
-                    onClick={handleAsk}
-                    disabled={loadingAction !== null || !question.trim()}
-                    className="inline-flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white px-5 py-3 rounded-xl text-sm font-medium disabled:opacity-50 transition cursor-pointer"
-                  >
-                    {loadingAction === "ask" ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                    ) : (
-                      <Send className="w-4 h-4" />
-                    )}
-                    שאל
-                  </button>
+              <section className="space-y-4">
+                {/* תיבת שליחת שאלה חדשה */}
+                <div className="bg-white border border-slate-200 rounded-3xl p-5 shadow-sm">
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      placeholder="למשל: תכתוב לי תשובה פורמלית ומובנת לשאלה 1..."
+                      value={question}
+                      onChange={(e) => setQuestion(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && !loadingAction) handleAsk();
+                      }}
+                      className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-indigo-600 placeholder:text-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition"
+                    />
+                    <button
+                      onClick={handleAsk}
+                      disabled={loadingAction !== null || !question.trim()}
+                      className="inline-flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white px-5 py-3 rounded-xl text-sm font-medium disabled:opacity-50 transition cursor-pointer"
+                    >
+                      {loadingAction === "ask" ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Send className="w-4 h-4" />
+                      )}
+                      שאל
+                    </button>
+                  </div>
                 </div>
 
+                {/* אינדיקטור טעינה לשאלה החדשה — מופיע בראש השרשור */}
                 {loadingAction === "ask" && (
-                  <div className="bg-slate-50 border border-slate-100 rounded-2xl p-6 flex items-center gap-3 text-sm text-slate-500">
-                    <Loader2 className="w-4 h-4 animate-spin text-indigo-600" />
+                  <div className="bg-indigo-50/70 border border-indigo-200 rounded-2xl p-5 flex items-center gap-3 text-sm text-indigo-700 font-medium">
+                    <Loader2 className="w-4 h-4 animate-spin shrink-0" />
                     קורא את המסמך ומנסח תשובה...
                   </div>
                 )}
 
-                {answer && (
-                  <div className="bg-slate-50/70 border border-slate-200 rounded-2xl p-6">
-                    <MarkdownMath content={answer} />
+                {/* רשימת השיחות השמורות — החדשה ביותר למעלה */}
+                {loadingMessages ? (
+                  <div className="bg-white border border-slate-200 rounded-3xl p-8 flex items-center justify-center gap-2 text-sm text-slate-400">
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    טוען היסטוריית שיחות...
+                  </div>
+                ) : messages.length === 0 && loadingAction !== "ask" ? (
+                  <div className="bg-white border border-dashed border-slate-200 rounded-3xl p-10 text-center space-y-2">
+                    <MessageSquare className="w-7 h-7 text-slate-300 mx-auto" />
+                    <p className="text-sm font-medium text-slate-600">עדיין אין שיחות במסמך הזה</p>
+                    <p className="text-xs text-slate-400">
+                      כל שאלה שתשאלי תישמר כאן אוטומטית כדי שתוכלי לחזור אליה לפני המבחן.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    {messages.map((msg, index) => (
+                      <article
+                        key={msg.id}
+                        className={`bg-white border rounded-3xl overflow-hidden shadow-sm transition ${
+                          index === 0 ? "border-indigo-200" : "border-slate-200"
+                        }`}
+                      >
+                        {/* כותרת השאלה */}
+                        <div className="bg-indigo-50/70 border-b border-indigo-100 px-6 py-4 flex items-start justify-between gap-4">
+                          <div className="space-y-1">
+                            <div className="flex items-center gap-2 text-xs text-indigo-600 font-medium">
+                              <span>השאלה שלך</span>
+                              {msg.created_at && (
+                                <>
+                                  <span>·</span>
+                                  <span className="inline-flex items-center gap-1 text-slate-500 font-normal">
+                                    <Clock className="w-3 h-3" />
+                                    {formatTimestamp(msg.created_at)}
+                                  </span>
+                                </>
+                              )}
+                            </div>
+                            <p className="text-sm md:text-base font-bold text-slate-900">
+                              {msg.question}
+                            </p>
+                          </div>
+
+                          <button
+                            onClick={() => handleDeleteMessage(msg.id)}
+                            title="מחק שאלה זו"
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition cursor-pointer shrink-0"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+
+                        {/* גוף התשובה */}
+                        <div className="p-6">
+                          <MarkdownMath content={msg.answer} />
+                        </div>
+                      </article>
+                    ))}
                   </div>
                 )}
               </section>

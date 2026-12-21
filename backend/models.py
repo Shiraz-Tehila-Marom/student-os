@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from sqlalchemy import Column, Integer, String, Text, DateTime, ForeignKey
+from sqlalchemy import Column, DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import relationship
 from database import Base
 
@@ -12,8 +12,12 @@ class Source(Base):
     file_path_or_url = Column(String, nullable=False)
     summary = Column(Text, nullable=True)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
-    # One-to-many relationship: Each source can have many cards
-    flashcards = relationship("Flashcard", back_populates="source", cascade="all, delete-orphan")
+    flashcards = relationship(
+        "Flashcard", back_populates="source", cascade="all, delete-orphan"
+    )
+    messages = relationship(
+        "ChatMessage", back_populates="source", cascade="all, delete-orphan"
+    )
 
 class Flashcard(Base):
     __tablename__ = "flashcards"
@@ -24,3 +28,12 @@ class Flashcard(Base):
     topic = Column(String, nullable=True)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
     source = relationship("Source", back_populates="flashcards")
+
+class ChatMessage(Base):
+    __tablename__ = "chat_messages"
+    id = Column(Integer, primary_key=True, index=True)
+    source_id = Column(Integer, ForeignKey("sources.id"), nullable=False, index=True)
+    question = Column(Text, nullable=False)
+    answer = Column(Text, nullable=False)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    source = relationship("Source", back_populates="messages")

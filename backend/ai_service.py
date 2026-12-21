@@ -10,7 +10,6 @@ from pydantic import BaseModel
 load_dotenv()
 client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
 
-# רשימת מודלים לפי סדר עדיפות: אם אחד עמוס, עוברים אוטומטית לבא
 FALLBACK_MODELS = [
     "gemini-2.5-flash",
     "gemini-2.5-flash-lite",
@@ -73,14 +72,31 @@ def _generate_with_fallback(
     raise RuntimeError("No Gemini models configured in FALLBACK_MODELS.")
 
 
-def ask_about_pdf(file_path: str, question: str) -> str:
-    """Answers a specific question based on the attached PDF file."""
+def ask_about_pdf(
+    file_path: str,
+    question: str,
+    history: list[dict[str, str]] | None = None,
+) -> str:
+    """Answers a question based on the PDF and recent conversation history."""
     pdf_part = _load_pdf_part(file_path)
+
+    history_block = ""
+    if history:
+        formatted_turns = [
+            f"שאלה קודמת: {item['question']}\nתשובה קודמת: {item['answer']}"
+            for item in history
+        ]
+        history_block = (
+            "\n\nהיסטוריית השיחה האחרונה על המסמך (השתמש בה רק אם השאלה החדשה "
+            "מתייחסת אליה כהמשך):\n"
+            + "\n---\n".join(formatted_turns)
+        )
+
     prompt = (
         "אתה עוזר לימוד אקדמי. ענה בעברית בצורה ברורה, מדויקת ופורמלית "
-        "על השאלה הבאה בהתבסס אך ורק על המסמך המצורף. "
-        "כתוב נוסחאות מתמטיות בפורמט LaTeX (באמצעות $...$ לנוסחה בשורה או $$...$$ לבלוק):\n\n"
-        f"{question}"
+        "על השאלה החדשה בהתבסס על המסמך המצורף. "
+        "כתוב נוסחאות מתמטיות בפורמט LaTeX (באמצעות $...$ לנוסחה בשורה או $$...$$ לבלוק)."
+        f"{history_block}\n\nהשאלה החדשה:\n{question}"
     )
     response = _generate_with_fallback(contents=[pdf_part, prompt])
     return response.text
